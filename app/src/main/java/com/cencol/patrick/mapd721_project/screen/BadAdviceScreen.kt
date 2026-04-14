@@ -1,3 +1,12 @@
+/*
+ * Course: MAPD721 – Samsung Advanced Android Development
+ * Team Project - Winter 2026
+ * Team Members:
+ * - Yung Pak Hong Patrick
+ * - Iffat Ara Magduri
+ * - Deinma Iyalla
+ */
+
 package com.cencol.patrick.mapd721_project
 
 import androidx.compose.foundation.layout.*
@@ -25,6 +34,7 @@ fun BadAdviceScreen() {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .systemBarsPadding()
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
