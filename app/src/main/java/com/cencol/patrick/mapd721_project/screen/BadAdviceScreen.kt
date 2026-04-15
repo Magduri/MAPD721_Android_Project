@@ -29,10 +29,8 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.ui.graphics.Color
+import com.cencol.patrick.mapd721_project.model.WidgetState
 
-enum class WidgetState {
-    START, QUOTE_SHOWING, ORIGIN_SHOWING
-}
 
 @Composable
 fun BadAdviceScreen() {
