@@ -39,7 +39,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            // Replaced the generic MaterialTheme with your actual project theme!
             MAPD721_ProjectTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
@@ -70,7 +69,7 @@ fun Greeting(name: String, modifier: Modifier = Modifier) {
 
         Button(
             onClick = {
-                //context.startActivity(Intent(context, BadAdviceActivity::class.java))
+//                context.startActivity(Intent(context, BadAdviceActivity::class.java))
             }
         ) {
             Text("Get Bad Advice 🤦", fontSize = 18.sp)
@@ -82,7 +81,6 @@ fun Greeting(name: String, modifier: Modifier = Modifier) {
 @Composable
 fun GreetingPreview() {
     MAPD721_ProjectTheme {
-        BadAdviceScreen()
+        Greeting(name = "World")
     }
-
 }
