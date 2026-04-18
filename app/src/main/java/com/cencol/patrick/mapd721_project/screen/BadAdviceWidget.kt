@@ -10,106 +10,296 @@
 package com.cencol.patrick.mapd721_project
 
 import android.content.Context
+import android.util.Log
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.glance.GlanceId
-import androidx.glance.GlanceModifier
+import androidx.glance.*
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.clickable
-import androidx.glance.appwidget.GlanceAppWidget
-import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.*
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
-import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.state.updateAppWidgetState
-import androidx.glance.background
 import androidx.glance.color.ColorProvider
-import androidx.glance.currentState
-import androidx.glance.layout.Alignment
-import androidx.glance.layout.Column
-import androidx.glance.layout.fillMaxSize
-import androidx.glance.layout.padding
+import androidx.glance.layout.*
 import androidx.glance.state.PreferencesGlanceStateDefinition
-import androidx.glance.text.Text
-import androidx.glance.text.TextStyle
+import androidx.glance.text.*
+import androidx.work.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
 
-// 1. The key to store advice in the phone's memory
+// ── Teammates' original key — kept as-is ─────────────────────────────────────
 val adviceKey = stringPreferencesKey("saved_bad_advice")
+
+// ── New keys for polish and auto-refresh ─────────────────────────────────────
+private val lastUpdateKey = longPreferencesKey("widget_last_update")
+private val isLoadingKey  = stringPreferencesKey("widget_is_loading")
+
+// ── WorkManager constants ─────────────────────────────────────────────────────
+internal const val WIDGET_WORK_NAME = "bad_advice_auto_refresh"
+internal const val REFRESH_SECONDS  = 10L
+
+// ── Groq constants ────────────────────────────────────────────────────────────
+private const val GROQ_MODEL = "llama-3.1-8b-instant"
+private const val GROQ_URL   = "https://api.groq.com/openai/v1/chat/completions"
+
+// ── Polished dark colour palette ──────────────────────────────────────────────
+private object WidgetColors {
+    val background = ColorProvider(Color(0xFF1C1B2E), Color(0xFF0E0D1A))
+    val surface    = ColorProvider(Color(0xFF2A2840), Color(0xFF1A1830))
+    val accent     = ColorProvider(Color(0xFFBB86FC), Color(0xFFCF6679))
+    val teal       = ColorProvider(Color(0xFF03DAC6), Color(0xFF00BFA5))
+    val textMain   = ColorProvider(Color(0xFFF1F0F6), Color(0xFFEEECFC))
+    val textMuted  = ColorProvider(Color(0xFF9E9DB8), Color(0xFF7E7D98))
+}
 
 // 2. The visual layout of the widget
 class BadAdviceWidget : GlanceAppWidget() {
 
-    // Tell the widget it has memory now
     override val stateDefinition = PreferencesGlanceStateDefinition
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         provideContent {
-            val prefs = currentState<Preferences>()
-            val currentAdvice = prefs[adviceKey] ?: "Need Terrible Advice?"
+            val prefs         = currentState<Preferences>()
+            val currentAdvice = prefs[adviceKey]    ?: "Need Terrible Advice?"
+            val lastUpdate    = prefs[lastUpdateKey] ?: 0L
+            val isLoading     = prefs[isLoadingKey] == "true"
 
-            Column(
+            val timeAgo = when {
+                lastUpdate <= 0 -> ""
+                else -> {
+                    val s = (System.currentTimeMillis() - lastUpdate) / 1000
+                    when { s < 5 -> "just now"; s < 60 -> "${s}s ago"; else -> "${s / 60}m ago" }
+                }
+            }
+
+            Box(
                 modifier = GlanceModifier
                     .fillMaxSize()
-                    .background(ColorProvider(day = androidx.compose.ui.graphics.Color.White, night = androidx.compose.ui.graphics.Color.DarkGray))
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .background(WidgetColors.background)
+                    .cornerRadius(20.dp)
+                    .clickable(actionRunCallback<GenerateAdviceCallback>()),
+                contentAlignment = Alignment.Center
             ) {
-
-                Text(
-                    text = currentAdvice,
-                    style = TextStyle(
-                        color = ColorProvider(
-                            day = androidx.compose.ui.graphics.Color.Black,
-                            night = androidx.compose.ui.graphics.Color.White
-                        )
-                    )
-                )
-
-                Text(
-                    text = "[ Generate New Advice ]",
-                    style = TextStyle(
-                        color = ColorProvider(
-                            day = androidx.compose.ui.graphics.Color(0xFF6200EE),
-                            night = androidx.compose.ui.graphics.Color(0xFFBB86FC)
-                        )
-                    ),
+                Column(
                     modifier = GlanceModifier
-                        .padding(top = 16.dp)
-                        .clickable(onClick = actionRunCallback<GenerateAdviceCallback>())
-                )
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        modifier = GlanceModifier
+                            .background(WidgetColors.surface)
+                            .cornerRadius(20.dp)
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "🤦  BAD ADVICE  ·  AI",
+                            style = TextStyle(
+                                color = WidgetColors.accent,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        )
+                    }
+
+                    Spacer(GlanceModifier.height(10.dp))
+
+                    if (isLoading) {
+                        Text(
+                            text = "✨ Generating terrible advice…",
+                            style = TextStyle(
+                                color = WidgetColors.textMuted,
+                                fontSize = 13.sp,
+                                fontStyle = FontStyle.Italic,
+                                textAlign = TextAlign.Center
+                            )
+                        )
+                    } else {
+                        Text(
+                            text = currentAdvice,
+                            style = TextStyle(
+                                color = WidgetColors.textMain,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                textAlign = TextAlign.Center
+                            ),
+                            maxLines = 5
+                        )
+                    }
+
+                    Spacer(GlanceModifier.height(12.dp))
+
+                    Row(
+                        modifier = GlanceModifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "⟳ Tap to refresh",
+                            style = TextStyle(color = WidgetColors.teal, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        )
+                        if (timeAgo.isNotEmpty()) {
+                            Text(
+                                text = "  ·  $timeAgo",
+                                style = TextStyle(color = WidgetColors.textMuted, fontSize = 10.sp)
+                            )
+                        }
+                    }
+
+                    Spacer(GlanceModifier.height(3.dp))
+                    Text(
+                        text = "Auto-refreshes every ${REFRESH_SECONDS}s",
+                        style = TextStyle(color = WidgetColors.textMuted, fontSize = 9.sp)
+                    )
+                }
             }
         }
     }
 }
 
-// 3. The Broadcast Receiver that tells the phone the widget exists
+// 3. The Broadcast Receiver
 class BadAdviceWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = BadAdviceWidget()
+
+    override fun onEnabled(context: Context) {
+        super.onEnabled(context)
+        scheduleWidgetRefresh(context, delaySeconds = 0L)
+    }
+
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        WorkManager.getInstance(context).cancelUniqueWork(WIDGET_WORK_NAME)
+    }
 }
 
-// 4. The invisible background helper
+// 4. Tap callback
 class GenerateAdviceCallback : ActionCallback {
     override suspend fun onAction(
         context: Context,
         glanceId: GlanceId,
         parameters: ActionParameters
     ) {
-
-        val badAdviceList = listOf(
-            "Use your toaster while taking a bath to save time.",
-            "Tell your boss exactly what you think of them.",
-            "Cut your own bangs, it always looks great.",
-            "Put metal in the microwave to charge your phone fast."
-        )
-        val newAdvice = badAdviceList.random()
-
-        // Save the new advice to the widget's memory
         updateAppWidgetState(context, glanceId) { prefs ->
-            prefs[adviceKey] = newAdvice
+            prefs[isLoadingKey] = "true"
+        }
+        BadAdviceWidget().update(context, glanceId)
+        fetchAndUpdateAllWidgets(context)
+        forceWidgetRefresh(context)
+    }
+}
+
+// ── WorkManager scheduling ────────────────────────────────────────────────────
+
+internal fun scheduleWidgetRefresh(context: Context, delaySeconds: Long = REFRESH_SECONDS) {
+    val request = OneTimeWorkRequestBuilder<WidgetRefreshWorker>()
+        .setInitialDelay(delaySeconds, TimeUnit.SECONDS)
+        .setConstraints(
+            Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+        )
+        .build()
+    WorkManager.getInstance(context)
+        .enqueueUniqueWork(WIDGET_WORK_NAME, ExistingWorkPolicy.KEEP, request)
+}
+
+internal fun forceWidgetRefresh(context: Context, delaySeconds: Long = 0L) {
+    val request = OneTimeWorkRequestBuilder<WidgetRefreshWorker>()
+        .setInitialDelay(delaySeconds, TimeUnit.SECONDS)
+        .setConstraints(
+            Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+        )
+        .build()
+    WorkManager.getInstance(context)
+        .enqueueUniqueWork(WIDGET_WORK_NAME, ExistingWorkPolicy.REPLACE, request)
+}
+
+// ── Shared fetch + update ─────────────────────────────────────────────────────
+
+suspend fun fetchAndUpdateAllWidgets(context: Context) {
+    val manager = GlanceAppWidgetManager(context)
+    val ids     = manager.getGlanceIds(BadAdviceWidget::class.java)
+    if (ids.isEmpty()) return
+
+    val advice = fetchAdviceFromGroq()
+
+    ids.forEach { id ->
+        updateAppWidgetState(context, id) { prefs ->
+            if (advice != null) {
+                prefs[adviceKey]     = advice
+                prefs[lastUpdateKey] = System.currentTimeMillis()
+            }
+            prefs[isLoadingKey] = "false"
+        }
+        BadAdviceWidget().update(context, id)
+    }
+}
+
+/** Direct Groq API call for the widget — free, fast, no quota issues. */
+private suspend fun fetchAdviceFromGroq(): String? = withContext(Dispatchers.IO) {
+    try {
+        val client = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .build()
+
+        val messages = JSONArray().apply {
+            put(JSONObject().apply {
+                put("role", "system")
+                put("content", "You are a terrible advice generator. Give ONE short, funny, obviously bad piece of advice under 100 characters. Plain text only.")
+            })
+            put(JSONObject().apply {
+                put("role", "user")
+                put("content", "Give me one piece of terrible advice.")
+            })
         }
 
-        BadAdviceWidget().update(context, glanceId)
+        val body = JSONObject().apply {
+            put("model", GROQ_MODEL)
+            put("max_tokens", 100)
+            put("temperature", 1.1)
+            put("messages", messages)
+        }
+
+        val request = Request.Builder()
+            .url(GROQ_URL)
+            .addHeader("Authorization", "Bearer ${ApiKeys.GROQ_API_KEY}")
+            .addHeader("Content-Type", "application/json")
+            .post(body.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                Log.e("Widget", "Groq ${response.code}")
+                return@withContext null
+            }
+            val responseBody = response.body?.string() ?: return@withContext null
+            JSONObject(responseBody)
+                .getJSONArray("choices")
+                .getJSONObject(0)
+                .getJSONObject("message")
+                .getString("content")
+                .trim()
+        }
+
+    } catch (e: Exception) {
+        Log.e("Widget", "fetchAdviceFromGroq failed", e)
+        null
     }
 }
