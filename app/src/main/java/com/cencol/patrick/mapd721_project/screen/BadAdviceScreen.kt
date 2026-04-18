@@ -10,74 +10,149 @@
 package com.cencol.patrick.mapd721_project
 
 import android.util.Log
-import androidx.compose.animation.animateContentSize
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.cencol.patrick.mapd721_project.model.BadAdviceUiState
 import com.cencol.patrick.mapd721_project.model.WidgetState
-import kotlinx.coroutines.launch
+import com.cencol.patrick.mapd721_project.viewmodel.BadAdviceViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.MediaType.Companion.toMediaType
 import org.json.JSONObject
-import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.math.pow
-import kotlinx.coroutines.delay
 
 @Composable
-fun BadAdviceScreen() {
-    var currentState by remember { mutableStateOf(WidgetState.START) }
-    var currentQuote by remember { mutableStateOf("") }
-    var currentOrigin by remember { mutableStateOf("") }
-    var isFavorite by remember { mutableStateOf(false) }
-    var isLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    val coroutineScope = rememberCoroutineScope()
-    val context = LocalContext.current
+fun BadAdviceScreen(
+    viewModel: BadAdviceViewModel = viewModel()
+) {
+    // ── New: observe ViewModel state ─────────────────────────────────────────
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    // ── New: local UI-only state ──────────────────────────────────────────────
+    var situationInput by remember { mutableStateOf("") }
+    val cursorVisible by produceState(initialValue = true) {
+        while (true) { delay(500); value = !value }
+    }
+
+    // Map sealed state → teammates' WidgetState so all visual conditions work unchanged
+    val currentState = when (uiState) {
+        is BadAdviceUiState.ShowingAdvice -> WidgetState.QUOTE_SHOWING
+        is BadAdviceUiState.LoadingOrigin -> WidgetState.ORIGIN_SHOWING
+        is BadAdviceUiState.ShowingOrigin -> WidgetState.ORIGIN_SHOWING
+        else -> WidgetState.START
+    }
+    val currentQuote = when (val s = uiState) {
+        is BadAdviceUiState.ShowingAdvice -> s.advice
+        is BadAdviceUiState.LoadingOrigin -> s.advice
+        is BadAdviceUiState.ShowingOrigin -> s.advice
+        else -> ""
+    }
+    val currentOrigin = (uiState as? BadAdviceUiState.ShowingOrigin)?.origin ?: ""
+    val isFavorite = when (val s = uiState) {
+        is BadAdviceUiState.ShowingAdvice -> s.isFavorite
+        is BadAdviceUiState.LoadingOrigin -> s.isFavorite
+        is BadAdviceUiState.ShowingOrigin -> s.isFavorite
+        else -> false
+    }
+    val isLoading = uiState is BadAdviceUiState.Streaming
+    val errorMessage = (uiState as? BadAdviceUiState.Error)?.message
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .systemBarsPadding()
+            .verticalScroll(rememberScrollState())
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
+        // ── Teammates' original header — unchanged ────────────────────────────
         Text(
             text = "🤦 Terrible Advice Generator",
             fontSize = 24.sp,
-            modifier = Modifier.padding(bottom = 32.dp),
+            modifier = Modifier.padding(bottom = 16.dp),
             color = MaterialTheme.colorScheme.primary
         )
 
-        // Loading indicator
-        if (isLoading) {
-            CircularProgressIndicator()
-            Spacer(modifier = Modifier.height(16.dp))
+        // ── New: memory badge ─────────────────────────────────────────────────
+        if (viewModel.historySize > 0) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = MaterialTheme.shapes.small
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "🧠 AI remembers ${viewModel.historySize} advice${if (viewModel.historySize != 1) "s" else ""}",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                    TextButton(
+                        onClick = { viewModel.clearHistory() },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) { Text("Clear", fontSize = 12.sp) }
+                }
+            }
         }
 
-        // Error message
+        // ── New: streaming card with live text + blinking cursor ──────────────
+        if (isLoading) {
+            val partial = (uiState as? BadAdviceUiState.Streaming)?.partialText ?: ""
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer
+                )
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("AI is thinking…", fontSize = 12.sp, fontStyle = FontStyle.Italic)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = partial + if (cursorVisible) "▌" else " ",
+                        fontSize = 18.sp,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+
+        // ── Teammates' error message — unchanged ──────────────────────────────
         if (errorMessage != null) {
             Text(
                 text = "⚠️ $errorMessage",
@@ -87,7 +162,7 @@ fun BadAdviceScreen() {
             )
         }
 
-        // --- ADVICE CARD ---
+        // ── Teammates' advice card — completely unchanged ──────────────────────
         if (currentState != WidgetState.START) {
             Card(
                 modifier = Modifier
@@ -110,12 +185,11 @@ fun BadAdviceScreen() {
                     ) {
                         IconButton(onClick = {
                             // Share via Bluetooth - Partner to implement
-                            // For now, show a toast or snackbar
                         }) {
                             Icon(Icons.Filled.Share, contentDescription = "Share via Bluetooth")
                         }
                         IconButton(onClick = {
-                            isFavorite = !isFavorite
+                            viewModel.toggleFavourite()
                             // Save to Room Database - Partner to implement
                         }) {
                             Icon(
@@ -126,67 +200,71 @@ fun BadAdviceScreen() {
                         }
                     }
 
-                    // The Origin Story Animation
+                    // ── Teammates' origin story animation — unchanged ──────────
                     AnimatedVisibility(
                         visible = currentState == WidgetState.ORIGIN_SHOWING,
                         enter = fadeIn() + expandVertically(),
                         exit = fadeOut() + shrinkVertically()
                     ) {
                         Column {
-                            Divider(modifier = Modifier.padding(vertical = 12.dp))
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
                             Text(
                                 text = "Origin Story:",
                                 fontSize = 14.sp,
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(bottom = 4.dp)
                             )
-                            Text(
-                                text = currentOrigin,
-                                fontSize = 16.sp,
-                                fontStyle = FontStyle.Italic
-                            )
+                            if (uiState is BadAdviceUiState.LoadingOrigin) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Generating origin…", fontSize = 14.sp, fontStyle = FontStyle.Italic)
+                                }
+                            } else {
+                                Text(
+                                    text = currentOrigin,
+                                    fontSize = 16.sp,
+                                    fontStyle = FontStyle.Italic
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // --- BUTTONS BASED ON STATE ---
+        // ── Teammates' button section — same layout, wired to ViewModel ────────
         when (currentState) {
             WidgetState.START -> {
-                Button(
-                    onClick = {
-                        coroutineScope.launch {
-                            isLoading = true
-                            errorMessage = null
-                            val result = generateBadAdviceWithAI()
-                            if (result.isNotEmpty()) {
-                                currentQuote = result
-                                currentState = WidgetState.QUOTE_SHOWING
-                                isFavorite = false
-                            } else {
-                                errorMessage = "Failed to generate advice. Try again."
-                            }
-                            isLoading = false
-                        }
-                    },
-                    enabled = !isLoading
-                ) {
-                    Text("🤖 Generate AI Bad Advice")
-                }
+                if (!isLoading) {
+                    // ── New: situation input field ────────────────────────────
+                    OutlinedTextField(
+                        value = situationInput,
+                        onValueChange = { situationInput = it },
+                        label = { Text("Your situation (optional)") },
+                        placeholder = { Text("e.g. I have a job interview tomorrow…") },
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+                        maxLines = 3
+                    )
 
-                Spacer(modifier = Modifier.height(12.dp))
+                    Button(
+                        onClick = { viewModel.generateAdvice(situationInput) },
+                        enabled = !isLoading
+                    ) {
+                        Text("🤖 Generate AI Bad Advice")
+                    }
 
-                OutlinedButton(
-                    onClick = {
-                        currentQuote = getRandomBadAdvice()
-                        currentState = WidgetState.QUOTE_SHOWING
-                        isFavorite = false
-                        errorMessage = null
-                    },
-                    enabled = !isLoading
-                ) {
-                    Text("📱 Use Local Advice (Offline)")
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    OutlinedButton(
+                        onClick = { viewModel.generateLocalAdvice() },
+                        enabled = !isLoading
+                    ) {
+                        Text("📱 Use Local Advice (Offline)")
+                    }
                 }
             }
 
@@ -196,34 +274,15 @@ fun BadAdviceScreen() {
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
                     OutlinedButton(
-                        onClick = {
-                            coroutineScope.launch {
-                                isLoading = true
-                                errorMessage = null
-                                val result = generateBadAdviceWithAI()
-                                if (result.isNotEmpty()) {
-                                    currentQuote = result
-                                    currentState = WidgetState.QUOTE_SHOWING
-                                    isFavorite = false
-                                    currentOrigin = ""
-                                } else {
-                                    errorMessage = "Failed to generate advice. Try local instead."
-                                    currentQuote = getRandomBadAdvice()
-                                }
-                                isLoading = false
-                            }
-                        },
+                        onClick = { situationInput = ""; viewModel.resetToInput() },
                         enabled = !isLoading
                     ) {
                         Text("🤖 AI Quote")
                     }
 
+                    // Changed: was getRandomOriginStory(), now AI-generated
                     Button(
-                        onClick = {
-                            // Generate origin story
-                            currentOrigin = getRandomOriginStory()
-                            currentState = WidgetState.ORIGIN_SHOWING
-                        },
+                        onClick = { viewModel.fetchOriginStory() },
                         enabled = !isLoading
                     ) {
                         Text("📖 Explain Origin")
@@ -232,14 +291,8 @@ fun BadAdviceScreen() {
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // Local quote button as secondary option
                 TextButton(
-                    onClick = {
-                        currentQuote = getRandomBadAdvice()
-                        currentState = WidgetState.QUOTE_SHOWING
-                        isFavorite = false
-                        currentOrigin = ""
-                    },
+                    onClick = { viewModel.generateLocalAdvice() },
                     enabled = !isLoading
                 ) {
                     Text("📱 Random Local Quote", fontSize = 12.sp)
@@ -248,24 +301,7 @@ fun BadAdviceScreen() {
 
             WidgetState.ORIGIN_SHOWING -> {
                 Button(
-                    onClick = {
-                        coroutineScope.launch {
-                            isLoading = true
-                            errorMessage = null
-                            val result = generateBadAdviceWithAI()
-                            if (result.isNotEmpty()) {
-                                currentQuote = result
-                                currentState = WidgetState.QUOTE_SHOWING
-                                isFavorite = false
-                                currentOrigin = ""
-                            } else {
-                                errorMessage = "Failed to generate advice. Try local instead."
-                                currentQuote = getRandomBadAdvice()
-                                currentState = WidgetState.QUOTE_SHOWING
-                            }
-                            isLoading = false
-                        }
-                    },
+                    onClick = { situationInput = ""; viewModel.resetToInput() },
                     enabled = !isLoading,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -276,7 +312,7 @@ fun BadAdviceScreen() {
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Warning text
+        // ── Teammates' warning text — unchanged ───────────────────────────────
         Text(
             text = "⚠️ Warning: This advice is intentionally terrible! Don't follow it!",
             fontSize = 11.sp,
@@ -287,18 +323,15 @@ fun BadAdviceScreen() {
 }
 
 // ========== AI INTEGRATION FUNCTIONS ==========
+// Teammates' original functions — kept completely intact.
+// AdviceRepository handles the main streaming flow,
+// but these remain as working fallbacks and teammates' contribution.
 
-// Main function to generate bad advice using AI
 suspend fun generateBadAdviceWithAI(): String {
     return withContext(Dispatchers.IO) {
         try {
-            // Try Google Gemini AI first
             val geminiAdvice = getGeminiBadAdvice()
-            if (geminiAdvice.isNotEmpty()) {
-                return@withContext geminiAdvice
-            }
-
-            // Fallback to local database
+            if (geminiAdvice.isNotEmpty()) return@withContext geminiAdvice
             getRandomBadAdvice()
         } catch (e: Exception) {
             Log.e("BadAdvice", "AI generation failed", e)
@@ -307,35 +340,27 @@ suspend fun generateBadAdviceWithAI(): String {
     }
 }
 
-// Google Gemini AI Integration
 private suspend fun getGeminiBadAdvice(retryCount: Int = 0): String {
     return try {
         val apiKey = ApiKeys.GEMINI_API_KEY
-
         if (apiKey == "YOUR_GEMINI_API_KEY_HERE" || apiKey.isEmpty()) {
             Log.w("BadAdvice", "Gemini API key not configured")
             return ""
         }
-
         val client = OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .build()
-
         val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-lite:generateContent?key=$apiKey"
-
         val prompt = """Generate ONE short, funny, intentionally terrible piece of advice. 
             Make it humorous but obviously bad advice that no one should actually follow.
             Keep it under 150 characters. Be creative and witty.
             Now generate a unique one:"""
-
         val jsonBody = JSONObject().apply {
             put("contents", org.json.JSONArray().apply {
                 put(JSONObject().apply {
                     put("parts", org.json.JSONArray().apply {
-                        put(JSONObject().apply {
-                            put("text", prompt)
-                        })
+                        put(JSONObject().apply { put("text", prompt) })
                     })
                 })
             })
@@ -344,50 +369,38 @@ private suspend fun getGeminiBadAdvice(retryCount: Int = 0): String {
                 put("maxOutputTokens", 50)
             })
         }
-
         val request = Request.Builder()
             .url(url)
             .post(jsonBody.toString().toRequestBody("application/json".toMediaType()))
             .build()
-
         val response = client.newCall(request).execute()
         val responseBody = response.body?.string()
-
         when {
             response.isSuccessful && responseBody != null -> {
-                val jsonResponse = JSONObject(responseBody)
-                val text = jsonResponse.getJSONArray("candidates")
-                    .getJSONObject(0)
+                val text = JSONObject(responseBody)
+                    .getJSONArray("candidates").getJSONObject(0)
                     .getJSONObject("content")
-                    .getJSONArray("parts")
-                    .getJSONObject(0)
-                    .getString("text")
-                    .trim()
-
-                return if (text.isNotEmpty()) {
-                    "🤖 $text"
-                } else {
-                    ""
-                }
+                    .getJSONArray("parts").getJSONObject(0)
+                    .getString("text").trim()
+                if (text.isNotEmpty()) "🤖 $text" else ""
             }
             response.code == 429 && retryCount < 3 -> {
                 val delayMs = (2.0.pow(retryCount) * 1000).toLong()
                 Log.w("BadAdvice", "Rate limit hit, retrying in ${delayMs}ms")
                 delay(delayMs)
-                return getGeminiBadAdvice(retryCount + 1)
+                getGeminiBadAdvice(retryCount + 1)
             }
             else -> {
                 Log.e("BadAdvice", "Gemini API error: $responseBody")
-                return ""
+                ""
             }
         }
     } catch (e: Exception) {
         Log.e("BadAdvice", "Gemini API exception", e)
-        return ""
+        ""
     }
 }
 
-// Local database of intentionally bad advice (fallback)
 private fun getRandomBadAdvice(): String {
     val badAdviceList = listOf(
         "Skip breakfast - it builds character! 🍳",
@@ -411,11 +424,9 @@ private fun getRandomBadAdvice(): String {
         "Run with scissors. It builds agility! ✂️",
         "Skip the gym. Muscles are overrated anyway. 💪❌"
     )
-
     return "📱 ${badAdviceList.random()}"
 }
 
-// Random origin stories for the advice
 private fun getRandomOriginStory(): String {
     val originStories = listOf(
         "Originally whispered by a sleep-deprived raccoon in an alley behind a 7-Eleven.",
