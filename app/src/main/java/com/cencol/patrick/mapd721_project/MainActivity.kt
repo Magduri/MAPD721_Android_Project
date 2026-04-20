@@ -9,30 +9,40 @@
 
 package com.cencol.patrick.mapd721_project
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.tooling.preview.Preview
-import com.cencol.patrick.mapd721_project.ui.theme.MAPD721_ProjectTheme
-import android.content.Intent
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
-import androidx.compose.material3.Button
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.cencol.patrick.mapd721_project.model.BadAdviceUiState
+import com.cencol.patrick.mapd721_project.model.WidgetState
+import com.cencol.patrick.mapd721_project.ui.theme.MAPD721_ProjectTheme
+import com.cencol.patrick.mapd721_project.viewmodel.BadAdviceViewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -44,7 +54,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    BadAdviceScreen()
+                    MainAppWithWarning()
                 }
             }
         }
@@ -52,35 +62,70 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun Greeting(name: String, modifier: Modifier = Modifier) {
+fun MainAppWithWarning() {
     val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE) }
+    var hasAcceptedWarning by remember {
+        mutableStateOf(prefs.getBoolean("has_accepted_warning", false))
+    }
+    var showWarningDialog by remember { mutableStateOf(!hasAcceptedWarning) }
 
-    Column(
-        modifier = modifier.fillMaxSize(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Text(
-            text = "Hello $name! 👋",
-            fontSize = 24.sp
-        )
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        Button(
-            onClick = {
-//                context.startActivity(Intent(context, BadAdviceActivity::class.java))
+    if (showWarningDialog) {
+        AlertDialog(
+            onDismissRequest = { },
+            title = {
+                Text(
+                    text = "⚠️ ENTERTAINMENT PURPOSE ONLY ⚠️",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.error
+                )
+            },
+            text = {
+                Column {
+                    Text(
+                        text = "This app generates intentionally terrible and satirical advice.",
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                    Text(
+                        text = "• For entertainment purposes only",
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                    Text(
+                        text = "• Do not follow any advice given",
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                    Text(
+                        text = "• Use at your own risk",
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        prefs.edit().putBoolean("has_accepted_warning", true).apply()
+                        showWarningDialog = false
+                    }
+                ) {
+                    Text("Accept & Continue")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        android.os.Process.killProcess(android.os.Process.myPid())
+                    }
+                ) {
+                    Text("Exit")
+                }
             }
-        ) {
-            Text("Get Bad Advice 🤦", fontSize = 18.sp)
-        }
+        )
+    } else {
+        BadAdviceScreen()
     }
 }
 
-@Preview(showBackground = true)
-@Composable
-fun GreetingPreview() {
-    MAPD721_ProjectTheme {
-        Greeting(name = "World")
-    }
-}
