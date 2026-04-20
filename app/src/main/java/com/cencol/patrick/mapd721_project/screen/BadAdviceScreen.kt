@@ -10,12 +10,8 @@
 package com.cencol.patrick.mapd721_project
 
 import android.util.Log
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -27,6 +23,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -39,6 +36,7 @@ import com.cencol.patrick.mapd721_project.model.WidgetState
 import com.cencol.patrick.mapd721_project.viewmodel.BadAdviceViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -52,16 +50,30 @@ import kotlin.math.pow
 fun BadAdviceScreen(
     viewModel: BadAdviceViewModel = viewModel()
 ) {
-    // ── New: observe ViewModel state ─────────────────────────────────────────
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-
-    // ── New: local UI-only state ──────────────────────────────────────────────
     var situationInput by remember { mutableStateOf("") }
     val cursorVisible by produceState(initialValue = true) {
         while (true) { delay(500); value = !value }
     }
 
-    // Map sealed state → teammates' WidgetState so all visual conditions work unchanged
+    val coroutineScope = rememberCoroutineScope()
+
+    // Animation states
+    val infiniteTransition = rememberInfiniteTransition()
+    val buttonScale by infiniteTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.05f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1000, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        )
+    )
+
+    var headerVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        headerVisible = true
+    }
+
     val currentState = when (uiState) {
         is BadAdviceUiState.ShowingAdvice -> WidgetState.QUOTE_SHOWING
         is BadAdviceUiState.LoadingOrigin -> WidgetState.ORIGIN_SHOWING
@@ -93,44 +105,59 @@ fun BadAdviceScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        // ── Teammates' original header — unchanged ────────────────────────────
-        Text(
-            text = "🤦 Terrible Advice Generator",
-            fontSize = 24.sp,
-            modifier = Modifier.padding(bottom = 16.dp),
-            color = MaterialTheme.colorScheme.primary
-        )
+        // Animated header
+        AnimatedVisibility(
+            visible = headerVisible,
+            enter = fadeIn(animationSpec = tween(800)) +
+                    slideInVertically(initialOffsetY = { -50 })
+        ) {
+            Text(
+                text = "🤦 Terrible Advice Generator",
+                fontSize = 24.sp,
+                modifier = Modifier.padding(bottom = 16.dp),
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
 
-        // ── New: memory badge ─────────────────────────────────────────────────
+        // Animated memory badge
         if (viewModel.historySize > 0) {
-            Surface(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                shape = MaterialTheme.shapes.small
+            AnimatedVisibility(
+                visible = true,
+                enter = fadeIn(animationSpec = tween(500)) +
+                        expandHorizontally()
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = MaterialTheme.shapes.small
                 ) {
-                    Text(
-                        "🧠 AI remembers ${viewModel.historySize} advice${if (viewModel.historySize != 1) "s" else ""}",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
-                    TextButton(
-                        onClick = { viewModel.clearHistory() },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                    ) { Text("Clear", fontSize = 12.sp) }
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "🧠 AI remembers ${viewModel.historySize} advice${if (viewModel.historySize != 1) "s" else ""}",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        TextButton(
+                            onClick = { viewModel.clearHistory() },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                        ) { Text("Clear", fontSize = 12.sp) }
+                    }
                 }
             }
         }
 
-        // ── New: streaming card with live text + blinking cursor ──────────────
+        // Streaming card with live text + blinking cursor (already has animation)
         if (isLoading) {
             val partial = (uiState as? BadAdviceUiState.Streaming)?.partialText ?: ""
             Card(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp)
+                    .animateContentSize(),
                 elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.primaryContainer
@@ -152,17 +179,23 @@ fun BadAdviceScreen(
             }
         }
 
-        // ── Teammates' error message — unchanged ──────────────────────────────
+        // Error message with fade animation
         if (errorMessage != null) {
-            Text(
-                text = "⚠️ $errorMessage",
-                fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(bottom = 16.dp)
-            )
+            AnimatedVisibility(
+                visible = true,
+                enter = fadeIn(animationSpec = tween(300)),
+                exit = fadeOut(animationSpec = tween(300))
+            ) {
+                Text(
+                    text = "⚠️ $errorMessage",
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(bottom = 16.dp)
+                )
+            }
         }
 
-        // ── Teammates' advice card — completely unchanged ──────────────────────
+        // Advice card with scale animation on content change
         if (currentState != WidgetState.START) {
             Card(
                 modifier = Modifier
@@ -172,26 +205,41 @@ fun BadAdviceScreen(
                 elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = currentQuote,
-                        fontSize = 18.sp,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    // Animated quote text
+                    AnimatedContent(
+                        targetState = currentQuote,
+                        transitionSpec = {
+                            fadeIn(animationSpec = tween(300)) +
+                                    slideInHorizontally() togetherWith
+                                    fadeOut(animationSpec = tween(300)) +
+                                    slideOutHorizontally()
+                        }
+                    ) { quote ->
+                        Text(
+                            text = quote,
+                            fontSize = 18.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                         horizontalArrangement = Arrangement.End
                     ) {
-                        IconButton(onClick = {
-                            // Share via Bluetooth - Partner to implement
-                        }) {
-                            Icon(Icons.Filled.Share, contentDescription = "Share via Bluetooth")
-                        }
-                        IconButton(onClick = {
-                            viewModel.toggleFavourite()
-                            // Save to Room Database - Partner to implement
-                        }) {
+                        // Animated favorite button - FIXED
+                        var favoriteScale by remember { mutableStateOf(1f) }
+                        IconButton(
+                            onClick = {
+                                coroutineScope.launch {
+                                    favoriteScale = 0.8f
+                                    delay(100)
+                                    favoriteScale = 1f
+                                }
+                                viewModel.toggleFavourite()
+                            },
+                            modifier = Modifier.scale(favoriteScale)
+                        ) {
                             Icon(
                                 imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                                 contentDescription = "Save to Favorites",
@@ -200,7 +248,7 @@ fun BadAdviceScreen(
                         }
                     }
 
-                    // ── Teammates' origin story animation — unchanged ──────────
+                    // Origin story animation (already has AnimatedVisibility)
                     AnimatedVisibility(
                         visible = currentState == WidgetState.ORIGIN_SHOWING,
                         enter = fadeIn() + expandVertically(),
@@ -236,29 +284,43 @@ fun BadAdviceScreen(
             }
         }
 
-        // ── Teammates' button section — same layout, wired to ViewModel ────────
+        // Button section with animations
         when (currentState) {
             WidgetState.START -> {
                 if (!isLoading) {
-                    // ── New: situation input field ────────────────────────────
-                    OutlinedTextField(
-                        value = situationInput,
-                        onValueChange = { situationInput = it },
-                        label = { Text("Your situation (optional)") },
-                        placeholder = { Text("e.g. I have a job interview tomorrow…") },
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
-                        maxLines = 3
-                    )
+                    // Animated input field
+                    var inputVisible by remember { mutableStateOf(false) }
+                    LaunchedEffect(Unit) {
+                        inputVisible = true
+                    }
 
+                    AnimatedVisibility(
+                        visible = inputVisible,
+                        enter = fadeIn(animationSpec = tween(500)) +
+                                slideInVertically(initialOffsetY = { 50 })
+                    ) {
+                        OutlinedTextField(
+                            value = situationInput,
+                            onValueChange = { situationInput = it },
+                            label = { Text("Your situation (optional)") },
+                            placeholder = { Text("e.g. I have a job interview tomorrow…") },
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+                            maxLines = 3
+                        )
+                    }
+
+                    // Animated Generate button
                     Button(
                         onClick = { viewModel.generateAdvice(situationInput) },
-                        enabled = !isLoading
+                        enabled = !isLoading,
+                        modifier = Modifier.scale(buttonScale)
                     ) {
                         Text("🤖 Generate AI Bad Advice")
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
 
+                    // Animated Local Advice button
                     OutlinedButton(
                         onClick = { viewModel.generateLocalAdvice() },
                         enabled = !isLoading
@@ -280,10 +342,10 @@ fun BadAdviceScreen(
                         Text("🤖 AI Quote")
                     }
 
-                    // Changed: was getRandomOriginStory(), now AI-generated
                     Button(
                         onClick = { viewModel.fetchOriginStory() },
-                        enabled = !isLoading
+                        enabled = !isLoading,
+                        modifier = Modifier.scale(buttonScale)
                     ) {
                         Text("📖 Explain Origin")
                     }
@@ -303,7 +365,7 @@ fun BadAdviceScreen(
                 Button(
                     onClick = { situationInput = ""; viewModel.resetToInput() },
                     enabled = !isLoading,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().scale(buttonScale)
                 ) {
                     Text("✨ Generate New AI Bad Quote")
                 }
@@ -312,20 +374,27 @@ fun BadAdviceScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // ── Teammates' warning text — unchanged ───────────────────────────────
+        // Warning text with pulse animation
+        val pulse by infiniteTransition.animateFloat(
+            initialValue = 0.95f,
+            targetValue = 1.05f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1500, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            )
+        )
+
         Text(
             text = "⚠️ Warning: This advice is intentionally terrible! Don't follow it!",
             fontSize = 11.sp,
             color = MaterialTheme.colorScheme.error,
-            textAlign = TextAlign.Center
+            textAlign = TextAlign.Center,
+            modifier = Modifier.scale(pulse)
         )
     }
 }
 
-// ========== AI INTEGRATION FUNCTIONS ==========
-// Teammates' original functions — kept completely intact.
-// AdviceRepository handles the main streaming flow,
-// but these remain as working fallbacks and teammates' contribution.
+// ========== AI INTEGRATION FUNCTIONS (UNCHANGED) ==========
 
 suspend fun generateBadAdviceWithAI(): String {
     return withContext(Dispatchers.IO) {

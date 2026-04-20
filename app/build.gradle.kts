@@ -42,6 +42,8 @@ android {
 }
 
 dependencies {
+    implementation("androidx.compose.animation:animation:1.7.5")
+    implementation("androidx.compose.animation:animation-core:1.7.5")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // ── Added: ViewModel + StateFlow support ────────────────────────────────
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
